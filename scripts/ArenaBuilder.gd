@@ -1984,7 +1984,9 @@ class UTPlayer extends CharacterBody3D:
 
 		muzzle_mat = StandardMaterial3D.new()
 		muzzle_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		muzzle_mat.albedo_color = Color(1.0, 0.8, 0.3)
+		muzzle_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		muzzle_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		muzzle_mat.albedo_color = Color(1.0, 0.8, 0.3, 0.85)
 
 		var cone_m = MeshInstance3D.new()
 		var cm = CylinderMesh.new()
@@ -1993,6 +1995,7 @@ class UTPlayer extends CharacterBody3D:
 		cm.height = 0.34
 		cm.radial_segments = 8
 		cone_m.mesh = cm
+		cone_m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		cone_m.material_override = muzzle_mat
 		cone_m.rotation_degrees = Vector3(-90, 0, 0)
 		cone_m.position = Vector3(0, 0, -0.14)
@@ -2005,7 +2008,10 @@ class UTPlayer extends CharacterBody3D:
 		sm.radial_segments = 8
 		sm.rings = 6
 		core_m.mesh = sm
-		core_m.material_override = muzzle_mat
+		core_m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var flash_core = muzzle_mat.duplicate() as StandardMaterial3D
+		flash_core.albedo_color = Color(1.0, 0.96, 0.82, 0.9)
+		core_m.material_override = flash_core
 		muzzle_group.add_child(core_m)
 
 		_build_sculpted_weapons()
@@ -2354,6 +2360,7 @@ class UTPlayer extends CharacterBody3D:
 			muzzle_timer -= delta
 			muzzle_group.visible = true
 			muzzle_group.rotation.z += delta * 24.0
+			muzzle_group.scale = Vector3.ONE * lerpf(0.45, 1.25, clampf(muzzle_timer / 0.065, 0.0, 1.0))
 		else:
 			muzzle_group.visible = false
 
@@ -2464,8 +2471,9 @@ class UTPlayer extends CharacterBody3D:
 				arena.spawn_beam(muzzle_pos, end2, Color(0.25, 1.0, 0.42), 0.048, 0.10)
 
 	func _flash_muzzle(col: Color) -> void:
-		muzzle_mat.albedo_color = col
-		muzzle_timer = 0.055
+		muzzle_mat.albedo_color = Color(col.r, col.g, col.b, 0.85)
+		muzzle_group.scale = Vector3.ONE * 1.25
+		muzzle_timer = 0.065
 
 	func _raycast(from_pos: Vector3, to_pos: Vector3, mask: int, check_areas: bool) -> Dictionary:
 		var space = get_world_3d().direct_space_state
@@ -3123,7 +3131,11 @@ class UTProjectile extends Node3D:
 			sm2.rings = 6
 			mi.mesh = sm2
 			mi.material_override = arena.mat_glow_green if (attacker == arena.player or attacker.team == 0) else arena.mat_glow_red
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
+		if vel.length_squared() > 0.01:
+			var dir = vel.normalized()
+			basis = Basis.looking_at(dir, Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT)
 
 	func _on_fly_loop() -> void:
 		if is_instance_valid(fly_snd) and life > 0.05:
@@ -3139,7 +3151,7 @@ class UTProjectile extends Node3D:
 		if kind == "rocket":
 			trail_timer -= delta
 			if trail_timer <= 0.0:
-				trail_timer = 0.032
+				trail_timer = [0.09, 0.065, 0.045, 0.032][arena.cfg_gfx_quality]
 				var puff = UTExplosionFX.new()
 				puff.setup(global_position, 0.38, Color(1.0, 0.62, 0.22), 0.19, false)
 				arena.add_child(puff)
@@ -3171,6 +3183,9 @@ class UTProjectile extends Node3D:
 				if bounces > 0:
 					bounces -= 1
 					vel = vel.bounce(hn) * 0.85
+					if vel.length_squared() > 0.01:
+						var dir = vel.normalized()
+						basis = Basis.looking_at(dir, Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT)
 					global_position = hp_pos + hn * 0.1
 					arena.spawn_sparks(hp_pos, Color(1.0, 0.7, 0.2), 5)
 					return true
@@ -3262,6 +3277,7 @@ class UTBeamFX extends Node3D:
 	var life: float = 0.16
 	var max_life: float = 0.16
 	var mat: StandardMaterial3D = null
+	var halo_mat: StandardMaterial3D = null
 
 	func setup(a: Vector3, b: Vector3, col: Color, rad: float, dur: float) -> void:
 		life = dur
@@ -3269,31 +3285,39 @@ class UTBeamFX extends Node3D:
 		var dist = a.distance_to(b)
 		if dist < 0.08:
 			return
+		position = (a + b) * 0.5
+		# Orient the cylinder in local space before the effect enters the tree.
+		basis = Basis(Quaternion(Vector3.UP, (b - a).normalized()))
+		mat = _add_layer(dist, rad * 0.52, col.lerp(Color.WHITE, 0.72), 0.95)
+		halo_mat = _add_layer(dist, rad * 1.8, col, 0.42)
+
+	func _add_layer(length: float, radius: float, col: Color, alpha: float) -> StandardMaterial3D:
 		var mi = MeshInstance3D.new()
 		var cm = CylinderMesh.new()
-		cm.top_radius = rad
-		cm.bottom_radius = rad
-		cm.height = dist
+		cm.top_radius = radius
+		cm.bottom_radius = radius
+		cm.height = length
 		cm.radial_segments = 8
 		mi.mesh = cm
-		mat = StandardMaterial3D.new()
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = col
-		mi.material_override = mat
-		mi.rotation_degrees = Vector3(90, 0, 0)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var layer_mat = StandardMaterial3D.new()
+		layer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		layer_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		layer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		layer_mat.albedo_color = Color(col.r, col.g, col.b, alpha)
+		mi.material_override = layer_mat
 		add_child(mi)
-		position = (a + b) * 0.5
-		var dir = (b - a).normalized()
-		var up = Vector3.UP if abs(dir.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
-		look_at(b, up)
+		return layer_mat
 
 	func step_fx(delta: float) -> bool:
 		life -= delta
 		if life <= 0.0:
 			return false
+		var fade = clampf(life / max_life, 0.0, 1.0)
 		if mat != null:
-			mat.albedo_color.a = clamp(life / max_life, 0.0, 1.0)
+			mat.albedo_color.a = fade * 0.95
+		if halo_mat != null:
+			halo_mat.albedo_color.a = fade * fade * 0.42
 		return true
 
 class UTExplosionFX extends Node3D:
@@ -3301,8 +3325,19 @@ class UTExplosionFX extends Node3D:
 	var max_life: float = 0.34
 	var target_r: float = 3.0
 	var mat: StandardMaterial3D = null
+	var core_mat: StandardMaterial3D = null
+	var ring_mat: StandardMaterial3D = null
 	var mesh_node: MeshInstance3D = null
+	var core_node: MeshInstance3D = null
 	var ring_node: MeshInstance3D = null
+
+	func _energy_material(col: Color, alpha: float) -> StandardMaterial3D:
+		var m = StandardMaterial3D.new()
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(col.r, col.g, col.b, alpha)
+		return m
 
 	func setup(p: Vector3, rad: float, col: Color, dur: float, with_ring: bool) -> void:
 		position = p
@@ -3313,39 +3348,54 @@ class UTExplosionFX extends Node3D:
 		var sm = SphereMesh.new()
 		sm.radius = 0.45
 		sm.height = 0.9
-		sm.radial_segments = 12
-		sm.rings = 8
+		sm.radial_segments = 12 if with_ring else 8
+		sm.rings = 8 if with_ring else 5
 		mesh_node.mesh = sm
-		mat = StandardMaterial3D.new()
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = Color(col.r, col.g, col.b, 0.85)
+		mesh_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mat = _energy_material(col, 0.48)
 		mesh_node.material_override = mat
+		mesh_node.scale = Vector3.ONE * 0.35
 		add_child(mesh_node)
 
 		if with_ring:
+			core_node = MeshInstance3D.new()
+			core_node.mesh = sm
+			core_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			core_mat = _energy_material(col.lerp(Color.WHITE, 0.75), 0.95)
+			core_node.material_override = core_mat
+			core_node.scale = Vector3.ONE * 0.35
+			add_child(core_node)
 			ring_node = MeshInstance3D.new()
 			var tm = TorusMesh.new()
-			tm.inner_radius = 0.45
-			tm.outer_radius = 0.68
-			tm.rings = 16
+			tm.inner_radius = 0.52
+			tm.outer_radius = 0.64
+			tm.rings = 24
 			tm.ring_segments = 8
 			ring_node.mesh = tm
-			ring_node.material_override = mat
+			ring_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ring_mat = _energy_material(col.lerp(Color.WHITE, 0.25), 0.82)
+			ring_node.material_override = ring_mat
+			ring_node.scale = Vector3.ONE * 0.5
 			add_child(ring_node)
 
 	func step_fx(delta: float) -> bool:
 		life -= delta
 		if life <= 0.0:
 			return false
-		var prog = 1.0 - (life / max_life)
-		var sc = lerp(0.35, target_r * 1.4, prog)
-		mesh_node.scale = Vector3(sc, sc, sc)
+		var prog = clampf(1.0 - life / max_life, 0.0, 1.0)
+		var fade = 1.0 - prog
+		var expand = 1.0 - fade * fade
+		var sc = lerpf(0.35, target_r * 1.4, expand)
+		mesh_node.scale = Vector3.ONE * sc
+		mat.albedo_color.a = fade * fade * 0.48
+		if core_node != null:
+			core_node.scale = Vector3.ONE * lerpf(0.35, target_r * 0.78, expand)
+			core_mat.albedo_color.a = pow(fade, 4.0) * 0.95
 		if ring_node != null:
-			var rsc = lerp(0.5, target_r * 2.2, prog)
-			ring_node.scale = Vector3(rsc, rsc * 0.4, rsc)
+			var rsc = lerpf(0.5, target_r * 1.55, expand)
+			ring_node.scale = Vector3(rsc, rsc * 0.22, rsc)
 			ring_node.rotation.y += delta * 6.0
-		mat.albedo_color.a = clamp((1.0 - prog) * 0.82, 0.0, 1.0)
+			ring_mat.albedo_color.a = fade * 0.82
 		return true
 
 class UTSparkBurstFX extends Node3D:
