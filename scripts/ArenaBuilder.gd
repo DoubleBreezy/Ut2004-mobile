@@ -31,7 +31,9 @@ var cfg_map: int = MAP_TOKARA
 var cfg_mode: int = MODE_TDM
 var cfg_bot_count: int = 6
 var cfg_difficulty: int = 1
-var cfg_high_gfx: bool = true
+var cfg_gfx_quality: int = 2
+var deck_key: SpotLight3D = null
+var atmospheric_detail: Array[Node3D] = []
 var cfg_sensitivity: float = 1.0
 var cfg_music_on: bool = true
 
@@ -154,11 +156,19 @@ func _apply_graphics_settings() -> void:
 	root_win.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
 	root_win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
 	root_win.content_scale_size = Vector2i(1280, 720)
-	root_win.msaa_3d = Viewport.MSAA_2X
-	root_win.scaling_3d_scale = 0.88 if cfg_high_gfx else 0.76
+	var scales = [0.70, 0.82, 0.95, 1.0]
+	root_win.scaling_3d_scale = scales[cfg_gfx_quality]
+	root_win.msaa_3d = Viewport.MSAA_DISABLED if cfg_gfx_quality == 0 else (Viewport.MSAA_4X if cfg_gfx_quality == 3 else Viewport.MSAA_2X)
 	Engine.max_fps = 60
-	if world_env != null and world_env.environment != null:
-		world_env.environment.glow_enabled = cfg_high_gfx
+	if world_env != null:
+		_update_atmosphere_for_map()
+	for detail in atmospheric_detail:
+		if is_instance_valid(detail):
+			detail.visible = cfg_gfx_quality >= 1
+			if detail is CPUParticles3D:
+				detail.emitting = detail.visible
+	if is_instance_valid(deck_key):
+		deck_key.shadow_enabled = cfg_gfx_quality >= 2
 
 func select_map_preview(map_id: int) -> void:
 	if cfg_map == map_id and map_root != null:
@@ -173,6 +183,8 @@ func _rebuild_current_map(initial: bool) -> void:
 		map_root.queue_free()
 		map_root = null
 	orbital_station = null
+	deck_key = null
+	atmospheric_detail.clear()
 
 	jump_pads.clear()
 	pickups.clear()
@@ -204,6 +216,7 @@ func _rebuild_current_map(initial: bool) -> void:
 		_build_orbital_backdrop()
 		_build_deck17_arena()
 		_setup_deck17_spawns_and_pickups()
+	_apply_graphics_settings()
 
 	if not initial and is_instance_valid(player) and game_state == STATE_PLAYING:
 		player.respawn()
@@ -213,40 +226,38 @@ func _update_atmosphere_for_map() -> void:
 		return
 	var env = world_env.environment
 	var sky_mat = env.sky.sky_material as ProceduralSkyMaterial
-	if cfg_map == MAP_TOKARA:
-		if sky_mat != null:
-			sky_mat.sky_top_color = Color(0.015, 0.045, 0.075)
-			sky_mat.sky_horizon_color = Color(0.16, 0.24, 0.34)
-			sky_mat.ground_bottom_color = Color(0.015, 0.04, 0.03)
-			sky_mat.ground_horizon_color = Color(0.06, 0.14, 0.14)
-			sky_mat.sky_energy_multiplier = 0.92
-		env.fog_light_color = Color(0.045, 0.105, 0.125)
-		env.fog_density = 0.0044
-		env.ambient_light_energy = 0.36
-		env.tonemap_exposure = 1.04
-		if sun_key != null:
-			sun_key.light_color = Color(0.92, 0.96, 0.84)
-			sun_key.light_energy = 0.78
-		if sun_rim != null:
-			sun_rim.light_color = Color(0.58, 0.38, 0.86)
-			sun_rim.light_energy = 0.34
-	else:
-		if sky_mat != null:
-			sky_mat.sky_top_color = Color(0.015, 0.025, 0.06)
-			sky_mat.sky_horizon_color = Color(0.14, 0.22, 0.36)
-			sky_mat.ground_bottom_color = Color(0.02, 0.08, 0.05)
-			sky_mat.ground_horizon_color = Color(0.08, 0.16, 0.24)
-			sky_mat.sky_energy_multiplier = 1.05
-		env.fog_light_color = Color(0.04, 0.07, 0.11)
-		env.fog_density = 0.0042
-		env.ambient_light_energy = 0.40
-		env.tonemap_exposure = 1.05
-		if sun_key != null:
-			sun_key.light_color = Color(0.96, 0.85, 0.72)
-			sun_key.light_energy = 0.74
-		if sun_rim != null:
-			sun_rim.light_color = Color(0.36, 0.74, 1.0)
-			sun_rim.light_energy = 0.38
+	var forest = cfg_map == MAP_TOKARA
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.52, 0.72, 0.75) if forest else Color(0.62, 0.72, 0.88)
+	env.ambient_light_energy = 0.57 if forest else 0.62
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_exposure = 1.10 if forest else 1.06
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.03
+	env.adjustment_contrast = 1.10 if forest else 1.13
+	env.adjustment_saturation = 1.12 if forest else 1.04
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.12, 0.25, 0.27) if forest else Color(0.10, 0.16, 0.24)
+	env.fog_density = 0.009 if forest else 0.0038
+	env.glow_enabled = cfg_gfx_quality >= 2
+	env.glow_intensity = 0.65 if cfg_gfx_quality == 3 else 0.46
+	env.glow_bloom = 0.10
+	if sky_mat != null:
+		sky_mat.sky_top_color = Color(0.035, 0.09, 0.16) if forest else Color(0.012, 0.022, 0.055)
+		sky_mat.sky_horizon_color = Color(0.32, 0.52, 0.53) if forest else Color(0.20, 0.30, 0.48)
+		sky_mat.ground_bottom_color = Color(0.025, 0.07, 0.045) if forest else Color(0.05, 0.07, 0.11)
+		sky_mat.ground_horizon_color = Color(0.12, 0.25, 0.22) if forest else Color(0.12, 0.20, 0.32)
+		sky_mat.sky_energy_multiplier = 1.0
+	if sun_key != null:
+		sun_key.light_color = Color(0.90, 1.0, 0.83) if forest else Color(0.83, 0.92, 1.0)
+		sun_key.light_energy = 1.20 if forest else 0.48
+		sun_key.rotation_degrees = Vector3(-48, 36, 0)
+		sun_key.shadow_enabled = forest and cfg_gfx_quality >= 2
+		sun_key.directional_shadow_max_distance = 85.0 if cfg_gfx_quality == 3 else 55.0
+	if sun_rim != null:
+		sun_rim.light_color = Color(0.60, 0.47, 1.0) if forest else Color(0.36, 0.72, 1.0)
+		sun_rim.light_energy = 0.32 if forest else 0.26
+		sun_rim.shadow_enabled = false
 
 func start_new_match() -> void:
 	score_blue = 0
@@ -399,11 +410,11 @@ func _load_assets_and_materials() -> void:
 				root_node.queue_free()
 
 	# Deck17 Industrial PBR packs
-	mat_floor = _make_full_pbr("floor", Color(0.68, 0.73, 0.80), 0.56, 0.78, Vector3(0.11, 0.11, 0.11), 0.32, "diamond")
-	mat_wall = _make_full_pbr("wall", Color(0.60, 0.66, 0.74), 0.62, 0.72, Vector3(0.09, 0.09, 0.09), 0.38, "metal")
+	mat_floor = _make_full_pbr("floor", Color(0.76, 0.83, 0.91), 0.66, 0.48, Vector3(0.18, 0.18, 0.18), 0.65, "diamond")
+	mat_wall = _make_full_pbr("wall", Color(0.70, 0.77, 0.85), 0.72, 0.42, Vector3(0.14, 0.14, 0.14), 0.70, "metal")
 
 	# Tokara Forest Organic + Alien Tech 1K PBR packs
-	mat_forest_ground = _make_full_pbr("moss", Color(0.68, 0.76, 0.66), 0.88, 0.04, Vector3(0.075, 0.075, 0.075), 0.72, "moss")
+	mat_forest_ground = _make_full_pbr("moss", Color(0.78, 0.88, 0.73), 0.76, 0.0, Vector3(0.19, 0.19, 0.19), 1.0, "moss")
 	mat_bark = _make_full_pbr("bark", Color(0.66, 0.56, 0.48), 0.90, 0.02, Vector3(0.14, 0.14, 0.14), 0.85, "bark")
 	mat_rock = _make_full_pbr("rock", Color(0.56, 0.62, 0.64), 0.86, 0.06, Vector3(0.08, 0.08, 0.08), 0.82, "bark")
 	mat_bio_bridge = _make_full_pbr("bio", Color(0.46, 0.60, 0.62), 0.48, 0.74, Vector3(0.16, 0.16, 0.16), 0.50, "metal")
@@ -698,7 +709,7 @@ func _setup_environment() -> void:
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 1.04
-	env.glow_enabled = cfg_high_gfx
+	env.glow_enabled = cfg_gfx_quality >= 2
 	env.glow_intensity = 0.44
 	env.glow_bloom = 0.15
 	env.fog_enabled = true
@@ -985,10 +996,32 @@ func _build_deck17_arena() -> void:
 
 	_add_jump_pad(Vector3(13.5, 0.08, -14.5), Vector3(19.0, 6.2, -16.0))
 	_add_jump_pad(Vector3(-13.5, 0.08, 14.5), Vector3(-19.0, 6.2, 16.0))
+	# A single interior shadow caster keeps the roof from blocking the key light.
+	deck_key = SpotLight3D.new()
+	deck_key.position = Vector3(0, 12.0, 0)
+	deck_key.rotation_degrees = Vector3(-90, 0, 0)
+	deck_key.light_color = Color(0.76, 0.86, 1.0)
+	deck_key.light_energy = 3.2
+	deck_key.spot_range = 36.0
+	deck_key.spot_angle = 68.0
+	map_root.add_child(deck_key)
+	_add_deck_art_details()
 
 # ==============================================================================
 # DM-TOKARA FOREST — NEXT-GEN 1K PBR ALIEN JUNGLE WITH LIQUID LIFT VATS
 # ==============================================================================
+func _add_deck_art_details() -> void:
+	# Non-colliding wall panel relief, exposed conduits and route accents.
+	for side in [-1.0, 1.0]:
+		var accent = mat_glow_cyan if side < 0.0 else mat_glow_red
+		for z in [-22.0, -11.0, 0.0, 11.0, 22.0]:
+			_add_box(Vector3(side * 23.88, 8.3, z), Vector3(0.18, 5.6, 8.6), mat_dark_steel, Vector3.ZERO, false)
+			_add_box(Vector3(side * 23.73, 8.3, z), Vector3(0.15, 4.6, 7.6), mat_wall, Vector3.ZERO, false)
+			_add_box(Vector3(side * 23.61, 10.1, z), Vector3(0.10, 0.18, 5.8), accent, Vector3.ZERO, false)
+		_add_cyl(Vector3(side * 23.2, 11.5, 0), 0.19, 53.0, mat_chrome, Vector3(90, 0, 0), false, 1.0)
+		for z in [-18.0, 18.0]:
+			_add_box(Vector3(side * 11.0, 0.015, z), Vector3(0.13, 0.025, 7.5), accent, Vector3.ZERO, false)
+
 func _add_tokara_tree(pos: Vector3, trunk_r: float, height: float) -> void:
 	# Multi-segment gnarled trunk with 1K Bark PBR
 	_add_cyl(pos + Vector3(0, height * 0.32, 0), trunk_r * 1.15, height * 0.64, mat_bark, Vector3.ZERO, true, 0.78)
@@ -1017,9 +1050,12 @@ func _add_tokara_tree(pos: Vector3, trunk_r: float, height: float) -> void:
 		sm.radial_segments = 14
 		sm.rings = 8
 		leaf.mesh = sm
-		leaf.material_override = mat_canopy
+		var leaf_mat = mat_canopy.duplicate() as StandardMaterial3D
+		leaf_mat.albedo_color = [Color(0.10, 0.31, 0.22), Color(0.14, 0.38, 0.27), Color(0.10, 0.24, 0.24), Color(0.18, 0.35, 0.20)][ci]
+		leaf.material_override = leaf_mat
 		leaf.position = pos + c_off
-		leaf.scale = Vector3(1.35, 0.55, 1.35)
+		leaf.scale = Vector3(1.28 + 0.09 * ci, 0.72 + 0.08 * (ci % 2), 1.42 - 0.07 * ci)
+		leaf.rotation_degrees.y = ci * 36.0
 		map_root.add_child(leaf)
 
 func _add_rock_formation(pos: Vector3, sz: Vector3, rot_deg: Vector3 = Vector3.ZERO) -> void:
@@ -1154,6 +1190,7 @@ func _add_canopy_light_shaft(pos: Vector3) -> void:
 	mi.position = pos + Vector3(0, 13.0, 0)
 	mi.rotation_degrees = Vector3(14.0, 0.0, -10.0)
 	map_root.add_child(mi)
+	atmospheric_detail.append(mi)
 
 func _build_tokara_forest_arena() -> void:
 	# Mossy jungle floor (1K Moss PBR)
@@ -1225,6 +1262,7 @@ func _build_tokara_forest_arena() -> void:
 	spores.initial_velocity_max = 0.75
 	spores.position = Vector3(0, 6.0, 0)
 	map_root.add_child(spores)
+	atmospheric_detail.append(spores)
 
 	# Pink & purple bioluminescent flora clusters with soft point lighting
 	var flora_spots = [
@@ -1267,6 +1305,40 @@ func _build_tokara_forest_arena() -> void:
 	_add_point_light(Vector3(0, 6.0, 0), Color(0.24, 0.86, 0.72), 2.8, 38.0)
 	_add_point_light(Vector3(-26, 9.0, -24), Color(0.22, 0.78, 0.92), 2.5, 34.0)
 	_add_point_light(Vector3(26, 9.0, 24), Color(0.92, 0.34, 0.28), 2.5, 34.0)
+	_add_forest_understory(tree_specs)
+
+func _add_forest_understory(tree_specs: Array) -> void:
+	# One instanced draw batch: low foliage around existing tree roots.
+	var leaf_mesh = PrismMesh.new()
+	leaf_mesh.size = Vector3(0.26, 0.95, 0.10)
+	var leaf_mat = StandardMaterial3D.new()
+	leaf_mat.albedo_color = Color(0.14, 0.36, 0.24)
+	leaf_mat.roughness = 0.64
+	leaf_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mm = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = leaf_mesh
+	mm.instance_count = tree_specs.size() * 18
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 70417
+	var index = 0
+	for spec in tree_specs:
+		var center: Vector3 = spec[0]
+		var radius: float = spec[1]
+		for i in range(18):
+			var angle = TAU * float(i) / 18.0 + rng.randf_range(-0.15, 0.15)
+			var r = radius * rng.randf_range(1.15, 1.75)
+			var pos = center + Vector3(cos(angle) * r, 0.32, sin(angle) * r)
+			var tilt = Basis.from_euler(Vector3(0.35, -angle, rng.randf_range(-0.45, 0.45)))
+			var height = rng.randf_range(0.55, 1.15)
+			mm.set_instance_transform(index, Transform3D(tilt.scaled(Vector3(1.0, height, 1.0)), pos))
+			index += 1
+	var foliage = MultiMeshInstance3D.new()
+	foliage.multimesh = mm
+	foliage.material_override = leaf_mat
+	foliage.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	map_root.add_child(foliage)
+	atmospheric_detail.append(foliage)
 
 func _add_jump_pad(pos: Vector3, target_pos: Vector3) -> void:
 	var pad = Node3D.new()
@@ -1949,13 +2021,13 @@ class UTPlayer extends CharacterBody3D:
 		weapon_models.clear()
 		var gun_dark = StandardMaterial3D.new()
 		gun_dark.albedo_color = Color(0.16, 0.19, 0.24)
-		gun_dark.metallic = 0.86
-		gun_dark.roughness = 0.28
+		gun_dark.metallic = 0.48
+		gun_dark.roughness = 0.40
 
 		var gun_body = StandardMaterial3D.new()
 		gun_body.albedo_color = Color(0.46, 0.52, 0.60)
-		gun_body.metallic = 0.82
-		gun_body.roughness = 0.24
+		gun_body.metallic = 0.60
+		gun_body.roughness = 0.32
 
 		var gun_chrome = arena.mat_chrome
 
@@ -3855,7 +3927,7 @@ class UTMenuUI extends CanvasLayer:
 		mode_btn.text = "MODE: " + m_names[arena.cfg_mode]
 		bots_btn.text = "BOTS: %d" % arena.cfg_bot_count
 		diff_btn.text = "AI: " + d_names[arena.cfg_difficulty]
-		gfx_btn.text = "GFX: ULTRA + BLOOM" if arena.cfg_high_gfx else "GFX: 60 FPS MSAA"
+		gfx_btn.text = "GFX: " + ["LOW", "MEDIUM", "HIGH", "ULTRA"][arena.cfg_gfx_quality]
 		music_btn.text = "MUSIC: ON" if arena.cfg_music_on else "MUSIC: OFF"
 		sens_lbl.text = "AIM SENSITIVITY: %.1fx" % arena.cfg_sensitivity
 
@@ -3877,7 +3949,7 @@ class UTMenuUI extends CanvasLayer:
 		_refresh_labels()
 
 	func _toggle_gfx() -> void:
-		arena.cfg_high_gfx = not arena.cfg_high_gfx
+		arena.cfg_gfx_quality = (arena.cfg_gfx_quality + 1) % 4
 		arena._apply_graphics_settings()
 		_refresh_labels()
 
