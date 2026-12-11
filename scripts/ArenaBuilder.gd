@@ -1576,13 +1576,21 @@ func register_kill(killer, victim, weapon_name: String) -> void:
 	if game_state != STATE_PLAYING:
 		return
 
+	var valid_kill = is_instance_valid(killer) and killer != victim
 	if cfg_mode == MODE_TDM:
-		if victim.team == TEAM_RED:
-			score_blue += 1
-		else:
-			score_red += 1
+		if valid_kill and killer.team != victim.team:
+			if killer.team == TEAM_BLUE:
+				score_blue += 1
+			else:
+				score_red += 1
+		elif is_instance_valid(killer):
+			# A suicide or friendly kill costs the responsible team one point.
+			if killer.team == TEAM_BLUE:
+				score_blue = maxi(0, score_blue - 1)
+			else:
+				score_red = maxi(0, score_red - 1)
 
-	if killer == player:
+	if valid_kill and killer == player and (cfg_mode != MODE_TDM or killer.team != victim.team):
 		player_frags += 1
 		player.register_player_kill(weapon_name)
 	if victim == player:
@@ -2225,7 +2233,7 @@ class UTPlayer extends CharacterBody3D:
 
 		var mouse_captured = (Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED)
 		var want_fire = touch_fire or (mouse_captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
-		var want_alt = touch_alt or (mouse_captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))
+		var want_alt = arena.cfg_mode != 2 and (touch_alt or (mouse_captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)))
 		if fire_cd <= 0.0:
 			if want_fire:
 				_fire_weapon(false)
@@ -2279,6 +2287,8 @@ class UTPlayer extends CharacterBody3D:
 
 	func _fire_weapon(is_alt: bool) -> void:
 		var is_insta = (arena.cfg_mode == 2)
+		if is_insta and is_alt:
+			return
 		var mult = 2.0 if udamage_timer > 0.0 else 1.0
 		var cam_pos = cam.global_position
 		var cam_dir = -cam.global_transform.basis.z
@@ -2801,14 +2811,16 @@ class UTBot extends CharacterBody3D:
 			var up_v = Vector3.UP if abs(gun_pivot.global_position.direction_to(aim_pt).dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
 			gun_pivot.look_at(aim_pt, up_v)
 
-			if arena.cfg_mode == 2:
-				_set_bot_weapon(0)
-			elif dist < 10.0:
-				_set_bot_weapon(1)
-			elif dist > 24.0:
-				_set_bot_weapon(2 if randf() < 0.65 else 0)
-			else:
-				_set_bot_weapon(3 if randf() < 0.6 else 0)
+			# Choose a weapon only when ready to fire, not every physics tick.
+			if fire_cd <= 0.0 and dist < 64.0:
+				if arena.cfg_mode == 2:
+					_set_bot_weapon(0)
+				elif dist < 10.0:
+					_set_bot_weapon(1)
+				elif dist > 24.0:
+					_set_bot_weapon(2 if randf() < 0.65 else 0)
+				else:
+					_set_bot_weapon(3 if randf() < 0.6 else 0)
 
 			move_dir = right * strafe_dir * 0.90
 			if dist > 16.0:
@@ -3148,8 +3160,12 @@ class UTShockCore extends Area3D:
 		add_child(ring)
 
 	func detonate_combo(detonator, mult: float) -> void:
-		arena.spawn_explosion(global_position, 8.6, Color(0.78, 0.25, 1.0), int(145 * mult), detonator, "Shock Combo", 17.5)
+		if life <= 0.0:
+			return
 		life = -1.0
+		# Prevent a second beam from detonating this core before cleanup.
+		set_deferred("collision_layer", 0)
+		arena.spawn_explosion(global_position, 8.6, Color(0.78, 0.25, 1.0), int(145 * mult), detonator, "Shock Combo", 17.5)
 
 	func step_core(delta: float) -> bool:
 		life -= delta
@@ -3483,7 +3499,7 @@ class UTHUD extends CanvasLayer:
 					fire_finger = idx
 					arena.player.touch_fire = true
 					return
-				if btn_rects["alt"].has_point(pos):
+				if arena.cfg_mode != 2 and btn_rects["alt"].has_point(pos):
 					alt_finger = idx
 					arena.player.touch_alt = true
 					return
@@ -3607,7 +3623,8 @@ class UTHUD extends CanvasLayer:
 
 		_draw_btn(btn_rects["pause"], "||", Color(0.75, 0.85, 1.0), false, font)
 		_draw_btn(btn_rects["fire"], "FIRE", Color(0.95, 0.22, 0.18), arena.player.touch_fire, font)
-		_draw_btn(btn_rects["alt"], "ALT", Color(0.72, 0.25, 0.98), arena.player.touch_alt, font)
+		if arena.cfg_mode != 2:
+			_draw_btn(btn_rects["alt"], "ALT", Color(0.72, 0.25, 0.98), arena.player.touch_alt, font)
 		_draw_btn(btn_rects["jump"], "JUMP", Color(0.18, 0.78, 0.96), false, font)
 		_draw_btn(btn_rects["dodge"], "DODGE", Color(0.98, 0.65, 0.14), false, font)
 
